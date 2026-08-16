@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+@keyframes danmaku-slide {
+  from {
+    transform: translateX(100vw);
+  }
+  to {
+    transform: translateX(-100vw);
+  }
+}
+
+video::-webkit-media-controls-fullscreen-button {
+  display: none !important;
+}
+
