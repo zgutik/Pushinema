@@ -20,7 +20,7 @@ const io = new Server(server, {
 app.use(cors({ origin: process.env.CLIENT_URL || '*' }));
 app.use(express.json());
 
-// In-memory rooms storage
+// In-memory rooms storag
 const rooms = new Map();
 
 // Health check
