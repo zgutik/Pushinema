@@ -30,20 +30,16 @@ function DanmakuOverlay({ roomId, isFullscreen }) {
 
       // Prevent overlapping by adding delay if messages arrive too fast
       let delayMs = 0;
-      if (now - lastMsgTime.current < 2500) { 
-        // 2.5 seconds minimum gap between messages
-        delayMs = 2500 - (now - lastMsgTime.current);
-        lastMsgTime.current += delayMs;
-      } else {
-        lastMsgTime.current = now;
-      }
+      let targetTime = Math.max(now, lastMsgTime.current + 2500);
+      delayMs = targetTime - now;
+      lastMsgTime.current = targetTime;
 
       const newMessage = {
         ...msg,
         id: Date.now() + Math.random().toString(36).substring(7),
         showNickname,
         delayMs,
-        top: Math.random() * 80 + 10 + '%',
+        top: '20px',
       };
 
       setMessages((prev) => [...prev, newMessage]);

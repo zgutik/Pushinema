@@ -200,19 +200,22 @@ function VideoPlayer({ isHost, roomId, videoUrl, videoType, initialPlayerState, 
         return;
       }
 
-      // If in fullscreen, video is playing, and user pressed Enter
-      if (isFullscreen && e.key === 'Enter') {
-        // Open chat input and start typing
-        setIsChatInputVisible(true);
-        setChatInputText('');
-        e.preventDefault();
-        setTimeout(() => {
-          if (chatInputRef.current) {
-            chatInputRef.current.focus();
-            // Move cursor to the end
-            chatInputRef.current.setSelectionRange(1, 1);
-          }
-        }, 0);
+      // If in fullscreen, video is playing, and user pressed Enter or a letter
+      if (isFullscreen && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        const isLetterOrEnter = e.key === 'Enter' || (e.key.length === 1 && e.key !== ' ' && e.key.toLowerCase() !== 'f');
+        if (isLetterOrEnter) {
+          // Open chat input and start typing
+          setIsChatInputVisible(true);
+          setChatInputText(e.key === 'Enter' ? '' : e.key);
+          e.preventDefault();
+          setTimeout(() => {
+            if (chatInputRef.current) {
+              chatInputRef.current.focus();
+              // Move cursor to the end
+              chatInputRef.current.setSelectionRange(1, 1);
+            }
+          }, 0);
+        }
       }
     };
 
@@ -484,8 +487,8 @@ function VideoPlayer({ isHost, roomId, videoUrl, videoType, initialPlayerState, 
                   value={chatInputText}
                   onChange={handleChatInputChange}
                   placeholder="Напишите сообщение в чат..."
-                  className="w-full bg-[#16161e]/90 text-lg px-4 py-3 rounded-xl border border-[#3b4261] focus:outline-none focus:border-[#7aa2c7] shadow-2xl backdrop-blur-md"
-                  style={{ color: '#ffffff', WebkitTextFillColor: '#ffffff', textShadow: 'none' }}
+                  className="w-full bg-black/30 text-lg px-4 py-3 rounded-xl border border-white/20 focus:outline-none focus:border-white/50 shadow-2xl backdrop-blur-md"
+                  style={{ color: '#ffffff', WebkitTextFillColor: '#ffffff', textShadow: '0 2px 4px rgba(0,0,0,0.8)' }}
                 />
               </div>
             )}
