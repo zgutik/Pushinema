@@ -86,12 +86,12 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
   };
 
   return (
-    <div className="w-80 bg-[#16161e] border-l border-[#2a2e42] flex flex-col shrink-0 shadow-[-10px_0_30px_-15px_rgba(0,0,0,0.5)]">
+    <div className="w-full lg:w-80 xl:w-96 flex-1 lg:flex-none min-h-0 bg-[#16161e] border-t lg:border-t-0 lg:border-l border-[#2a2e42] flex flex-col shrink-0 shadow-[-10px_0_30px_-15px_rgba(0,0,0,0.5)]">
       {/* Header */}
-      <div className="p-4 border-b border-[#2a2e42] shrink-0 bg-[#1a1b26]">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="font-bold text-xl text-[#c8d6e5]">Чат</h3>
-          <div className="flex items-center gap-3">
+      <div className="p-3 sm:p-4 border-b border-[#2a2e42] shrink-0 bg-[#1a1b26]">
+        <div className="flex items-center justify-between mb-2 sm:mb-3">
+          <h3 className="font-bold text-lg sm:text-xl text-[#c8d6e5]">Чат</h3>
+          <div className="flex items-center gap-2 sm:gap-3">
             <span className="text-xs text-[#8b9dc3]/60 tabular-nums bg-[#1a1b26] px-2 py-1 rounded-full border border-[#2a2e42]">{users.length} онлайн</span>
             <button
               onClick={onInviteClick}
@@ -104,7 +104,7 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
         </div>
 
         {/* Nickname display / edit */}
-        <div className="flex items-center gap-2 mb-3 bg-[#16161e] p-2 rounded-xl border border-[#2a2e42]">
+        <div className="flex items-center gap-2 mb-2 sm:mb-3 bg-[#16161e] p-2 rounded-xl border border-[#2a2e42]">
           {editingNickname ? (
             <div className="flex gap-1 flex-1 items-center">
               <input
@@ -160,10 +160,10 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
         </div>
 
         {/* Online users */}
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1.5 max-h-14 overflow-y-auto">
           {users.map((user) => (
             <span
-              key={user.id}
+              key={user.userId || user.id}
               className={`text-[11px] px-2.5 py-1 rounded-full truncate max-w-[120px] font-medium flex items-center gap-1 ${
                 user.isHost
                   ? 'bg-gradient-to-r from-[#d4a0b0]/15 to-[#b49cc8]/15 text-[#d4a0b0] border border-[#d4a0b0]/20 shadow-sm'
@@ -231,7 +231,7 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
       {/* Message input */}
       <div className="p-3 border-t border-[#2a2e42] shrink-0 relative bg-[#16161e]">
         {showEmojiPicker && (
-          <div ref={emojiPickerRef} className="absolute bottom-[70px] right-3 z-50 shadow-2xl rounded-2xl overflow-hidden border border-[#3b4261]">
+          <div ref={emojiPickerRef} className="absolute bottom-[70px] right-3 left-3 sm:left-auto z-50 shadow-2xl rounded-2xl overflow-hidden border border-[#3b4261]">
             <EmojiPicker 
               onEmojiClick={(emojiObject) => setInput(prev => prev + emojiObject.emoji)} 
               theme="dark" 
@@ -239,6 +239,7 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
               searchDisabled={true}
               previewConfig={{ showPreview: false }}
               height={300}
+              width="100%"
             />
           </div>
         )}
@@ -258,8 +259,8 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             maxLength={500}
-            className="chat-input flex-1 bg-transparent text-sm px-1 py-2 focus:outline-none min-w-0 font-bold"
-            style={{ color: '#ffffff', WebkitTextFillColor: '#ffffff', fontSize: '14px' }}
+            className="chat-input flex-1 bg-transparent text-base sm:text-sm px-1 py-2 focus:outline-none min-w-0 font-bold"
+            style={{ color: '#ffffff', WebkitTextFillColor: '#ffffff' }}
           />
           <style>{`
             .chat-input::placeholder { color: rgba(139, 157, 195, 0.12) !important; -webkit-text-fill-color: rgba(139, 157, 195, 0.12) !important; }

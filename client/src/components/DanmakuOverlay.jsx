@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import socket from '../services/socket';
 
-function DanmakuOverlay({ roomId, isFullscreen }) {
+function DanmakuOverlay({ isFullscreen }) {
   const [messages, setMessages] = useState([]);
   
   const lastAuthor = useRef(null);
@@ -10,14 +10,16 @@ function DanmakuOverlay({ roomId, isFullscreen }) {
   const timersRef = useRef(new Map());
 
   useEffect(() => {
+    const timers = timersRef.current;
     return () => {
-      timersRef.current.forEach(timer => clearTimeout(timer));
-      timersRef.current.clear();
+      timers.forEach(timer => clearTimeout(timer));
+      timers.clear();
     };
   }, []);
 
   useEffect(() => {
     const onChatMessage = (msg) => {
+      if (!msg || msg.system || !msg.text) return;
       const now = Date.now();
       
       // Author grouping logic
@@ -63,16 +65,16 @@ function DanmakuOverlay({ roomId, isFullscreen }) {
       {messages.map((msg) => (
         <div
           key={msg.id}
-          className="absolute whitespace-nowrap text-white/70 font-bold text-2xl px-2 py-1 flex gap-2 items-center"
+          className="absolute whitespace-nowrap text-white/80 font-bold text-base sm:text-2xl px-2 py-1 flex gap-2 items-center"
           style={{
             top: msg.top,
+            left: '100%',
             textShadow: '2px 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000',
             animation: 'danmaku-slide 16s linear forwards',
             animationDelay: `${msg.delayMs}ms`,
-            transform: 'translateX(100vw)', // initial state before animation starts
           }}
         >
-          {msg.showNickname && (
+          {msg.showNickname && msg.nickname && (
             <span>@{msg.nickname}:</span>
           )}
           <span>{msg.text}</span>
