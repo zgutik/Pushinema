@@ -6,10 +6,13 @@ const ICE_CONFIG = {
   ],
 };
 
-// Target up to 10 Mbps video bitrate (WebRTC adapts downward automatically if viewer's link is slower)
-const MAX_VIDEO_BITRATE = 10_000_000;
+// Smooth movie-friendly bitrates that avoid freezing over VPN / mobile links
+const BITRATE_BY_MODE = {
+  screen: 3_000_000, // 3 Mbps @ 720p-1080p30
+  file: 5_000_000,   // 5 Mbps @ 30fps
+};
 
-function tuneSenderBitrate(pc) {
+function tuneSenderEncoding(pc, mode = 'screen') {
   try {
     const videoSender = pc
       .getSenders()
@@ -20,8 +23,10 @@ function tuneSenderBitrate(pc) {
     if (!params.encodings || params.encodings.length === 0) {
       params.encodings = [{}];
     }
-    params.encodings[0].maxBitrate = MAX_VIDEO_BITRATE;
-    params.degradationPreference = 'maintain-resolution';
+    params.encodings[0].maxBitrate = BITRATE_BY_MODE[mode] || BITRATE_BY_MODE.screen;
+    params.encodings[0].maxFramerate = 30;
+    // Prefer smooth motion over frozen frames when bandwidth fluctuates
+    params.degradationPreference = 'maintain-framerate';
     videoSender.setParameters(params).catch(() => {});
   } catch {
     // Ignore unsupported bitrate tuning on older browsers
@@ -33,13 +38,22 @@ function tuneSenderBitrate(pc) {
  */
 export function captureVideoElementStream(videoEl) {
   if (!videoEl) return null;
+  let stream = null;
   if (typeof videoEl.captureStream === 'function') {
-    return videoEl.captureStream();
+    stream = videoEl.captureStream();
+  } else if (typeof videoEl.mozCaptureStream === 'function') {
+    stream = videoEl.mozCaptureStream();
   }
-  if (typeof videoEl.mozCaptureStream === 'function') {
-    return videoEl.mozCaptureStream();
+  if (stream) {
+    stream.getVideoTracks().forEach((track) => {
+      try {
+        track.contentHint = 'motion';
+      } catch {
+        // ignore
+      }
+    });
   }
-  return null;
+  return stream;
 }
 
 /**
@@ -48,6 +62,7 @@ export function captureVideoElementStream(videoEl) {
 export async function createHostPeer({
   viewerSocketId,
   stream,
+  mode = 'screen',
   roomId,
   socket,
   onStateChange,
@@ -56,10 +71,17 @@ export async function createHostPeer({
   const pendingIce = [];
 
   stream.getTracks().forEach((track) => {
+    if (track.kind === 'video') {
+      try {
+        track.contentHint = 'motion';
+      } catch {
+        // ignore
+      }
+    }
     pc.addTrack(track, stream);
   });
 
-  tuneSenderBitrate(pc);
+  tuneSenderEncoding(pc, mode);
 
   pc.onicecandidate = (event) => {
     if (event.candidate) {

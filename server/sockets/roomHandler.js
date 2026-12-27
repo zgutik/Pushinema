@@ -73,6 +73,20 @@ function isValidHttpUrl(str) {
   }
 }
 
+function requireRoomMember(socket, rooms, roomId) {
+  const room = rooms.get(roomId);
+  if (!room) return null;
+  const userId = socket.data.userId;
+  if (!userId || !room.users.some((u) => u.userId === userId)) {
+    socket.emit('need-rejoin', { roomId });
+    return null;
+  }
+  if (!socket.rooms.has(roomId)) {
+    socket.join(roomId);
+  }
+  return { room, userId };
+}
+
 const disconnectTimers = new Map();
 
 function setupSocketHandlers(io, rooms) {
@@ -176,9 +190,9 @@ function setupSocketHandlers(io, rooms) {
 
     // Chat message
     socket.on('chat-message', ({ roomId, message }) => {
-      const room = rooms.get(roomId);
-      const userId = socket.data.userId;
-      if (!room || !room.users.some((u) => u.userId === userId)) return;
+      const ctx = requireRoomMember(socket, rooms, roomId);
+      if (!ctx) return;
+      const { room, userId } = ctx;
 
       const text = String(message || '').trim().slice(0, 500);
       if (!text) return;
@@ -199,9 +213,9 @@ function setupSocketHandlers(io, rooms) {
 
     // Player sync events (shared control — any user in the room)
     socket.on('player-play', ({ roomId, currentTime }) => {
-      const room = rooms.get(roomId);
-      const userId = socket.data.userId;
-      if (!room || !room.users.some((u) => u.userId === userId)) return;
+      const ctx = requireRoomMember(socket, rooms, roomId);
+      if (!ctx) return;
+      const { room, userId } = ctx;
 
       const safeTime = sanitizeTime(currentTime, room.playerState.currentTime);
       room.lastControllerId = userId;
@@ -212,11 +226,12 @@ function setupSocketHandlers(io, rooms) {
     });
 
     socket.on('player-pause', ({ roomId, currentTime }) => {
-      const room = rooms.get(roomId);
-      const userId = socket.data.userId;
-      if (!room || !room.users.some((u) => u.userId === userId)) return;
+      const ctx = requireRoomMember(socket, rooms, roomId);
+      if (!ctx) return;
+      const { room, userId } = ctx;
 
       const safeTime = sanitizeTime(currentTime, room.playerState.currentTime);
+      room.lastControllerId = userId;
       room.playerState.playing = false;
       room.playerState.currentTime = safeTime;
       room.playerState.updatedAt = Date.now();
@@ -229,9 +244,9 @@ function setupSocketHandlers(io, rooms) {
     });
 
     socket.on('player-seek', ({ roomId, currentTime }) => {
-      const room = rooms.get(roomId);
-      const userId = socket.data.userId;
-      if (!room || !room.users.some((u) => u.userId === userId)) return;
+      const ctx = requireRoomMember(socket, rooms, roomId);
+      if (!ctx) return;
+      const { room, userId } = ctx;
 
       const safeTime = sanitizeTime(currentTime, room.playerState.currentTime);
       room.lastControllerId = userId;
@@ -245,11 +260,11 @@ function setupSocketHandlers(io, rooms) {
       }
     });
 
-    // Periodic heartbeat from active controller (or host) to prevent long-term drift
+    // Periodic heartbeat from active controller (or host) to prevent drift and play/pause mismatch
     socket.on('player-heartbeat', ({ roomId, currentTime, playing }) => {
-      const room = rooms.get(roomId);
-      const userId = socket.data.userId;
-      if (!room || !room.users.some((u) => u.userId === userId)) return;
+      const ctx = requireRoomMember(socket, rooms, roomId);
+      if (!ctx) return;
+      const { room, userId } = ctx;
       if (room.bufferingUsers.size > 0) return;
 
       const leaderId = room.lastControllerId || room.hostId;
@@ -268,9 +283,9 @@ function setupSocketHandlers(io, rooms) {
 
     // Strict Sync (Buffering handling with safety timeout)
     socket.on('player-buffering', ({ roomId }) => {
-      const room = rooms.get(roomId);
-      const userId = socket.data.userId;
-      if (!room || !room.users.some((u) => u.userId === userId)) return;
+      const ctx = requireRoomMember(socket, rooms, roomId);
+      if (!ctx) return;
+      const { room, userId } = ctx;
 
       // Snapshot current time before pausing for buffering
       const effective = getEffectivePlayerState(room);

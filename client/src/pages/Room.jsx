@@ -7,12 +7,23 @@ import Chat from '../components/Chat';
 const NICKNAME_KEY = 'rave-nickname';
 const USER_ID_KEY = 'rave-user-id';
 
+function getOrCreateUserId() {
+  let uid = sessionStorage.getItem(USER_ID_KEY);
+  if (!uid) {
+    uid = Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
+    sessionStorage.setItem(USER_ID_KEY, uid);
+  }
+  return uid;
+}
+
 function Room() {
   const { roomId } = useParams();
+  const [userId] = useState(() => getOrCreateUserId());
   const [nickname, setNickname] = useState('');
   const [nicknameInput, setNicknameInput] = useState('');
   const [joined, setJoined] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [isConnected, setIsConnected] = useState(socket.connected);
   const [isHost, setIsHost] = useState(false);
   const [users, setUsers] = useState([]);
   const [videoUrl, setVideoUrl] = useState(null);
@@ -56,6 +67,18 @@ function Room() {
     [roomId]
   );
 
+  // Track live Socket.IO connection state
+  useEffect(() => {
+    const onConnect = () => setIsConnected(true);
+    const onDisconnect = () => setIsConnected(false);
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    return () => {
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+    };
+  }, []);
+
   // Connect socket + auto-join with saved nickname
   useEffect(() => {
     if (joined || showNicknameModal) return;
@@ -65,12 +88,6 @@ function Room() {
     }
 
     const savedNick = localStorage.getItem(NICKNAME_KEY);
-    let savedUserId = localStorage.getItem(USER_ID_KEY);
-    
-    if (!savedUserId) {
-      savedUserId = Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
-      localStorage.setItem(USER_ID_KEY, savedUserId);
-    }
 
     if (!savedNick) {
       setShowNicknameModal(true);
@@ -85,7 +102,7 @@ function Room() {
 
     const doJoin = () => {
       if (cancelled) return;
-      joinRoom(savedNick, savedUserId);
+      joinRoom(savedNick, userId);
     };
 
     if (socket.connected) {
@@ -98,18 +115,36 @@ function Room() {
       cancelled = true;
       socket.off('connect', doJoin);
     };
-  }, [joinRoom, joined, showNicknameModal]);
+  }, [joinRoom, joined, showNicknameModal, userId]);
 
-  // Reconnect logic
+  // Reconnect, server need-rejoin recovery, and iOS Safari background resume
   useEffect(() => {
-    if (!joined) return;
-    const handleReconnect = () => {
-      const uid = localStorage.getItem(USER_ID_KEY);
-      if (uid && nickname) joinRoom(nickname, uid);
+    if (!joined || !nickname) return;
+
+    const rejoin = () => {
+      if (!socket.connected) {
+        socket.connect();
+        return;
+      }
+      joinRoom(nickname, userId);
     };
-    socket.on('connect', handleReconnect);
-    return () => socket.off('connect', handleReconnect);
-  }, [joined, nickname, joinRoom]);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        rejoin();
+      }
+    };
+
+    socket.on('connect', rejoin);
+    socket.on('need-rejoin', rejoin);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      socket.off('connect', rejoin);
+      socket.off('need-rejoin', rejoin);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [joined, nickname, userId, joinRoom]);
 
   // Room event listeners
   useEffect(() => {
@@ -126,7 +161,7 @@ function Room() {
     };
 
     const onHostChanged = ({ newHostId }) => {
-      setIsHost(localStorage.getItem(USER_ID_KEY) === newHostId);
+      setIsHost(userId === newHostId);
       setUsers((prev) =>
         prev.map((u) => ({ ...u, isHost: u.userId === newHostId }))
       );
@@ -156,11 +191,11 @@ function Room() {
       setVideoType((prev) => (prev === 'p2p' ? null : prev));
     };
 
-    const onNicknameChanged = ({ userId, newNickname }) => {
+    const onNicknameChanged = ({ userId: changedUserId, newNickname }) => {
       setUsers((prev) =>
-        prev.map((u) => (u.userId === userId ? { ...u, nickname: newNickname } : u))
+        prev.map((u) => (u.userId === changedUserId ? { ...u, nickname: newNickname } : u))
       );
-      if (userId === localStorage.getItem(USER_ID_KEY)) {
+      if (changedUserId === userId) {
         setNickname(newNickname);
       }
     };
@@ -182,20 +217,20 @@ function Room() {
       socket.off('p2p-stopped', onP2PStopped);
       socket.off('nickname-changed', onNicknameChanged);
     };
-  }, []);
+  }, [userId]);
 
   // Manual join from modal
   const handleJoin = () => {
     const nick = nicknameInput.trim();
     if (!nick) return;
-    
-    let uid = localStorage.getItem(USER_ID_KEY);
-    if (!uid) {
-      uid = Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
-      localStorage.setItem(USER_ID_KEY, uid);
+
+    if (!socket.connected) {
+      socket.connect();
+      socket.once('connect', () => joinRoom(nick, userId));
+      return;
     }
-    
-    joinRoom(nick, uid);
+
+    joinRoom(nick, userId);
   };
 
   // Change nickname
@@ -295,8 +330,6 @@ function Room() {
   };
 
   // Main room layout
-  const currentUserId = localStorage.getItem(USER_ID_KEY);
-
   return (
     <div className="h-[100dvh] bg-[#1a1b26] text-white flex flex-col lg:flex-row overflow-hidden relative">
       <VideoPlayer
@@ -307,7 +340,7 @@ function Room() {
         useProxy={useProxy}
         p2pInfo={p2pInfo}
         initialPlayerState={initialPlayerState}
-        userId={currentUserId}
+        userId={userId}
         isChatOpen={isChatOpen}
         onToggleChat={() => setIsChatOpen((prev) => !prev)}
       />
@@ -317,7 +350,8 @@ function Room() {
           nickname={nickname}
           users={users}
           isHost={isHost}
-          userId={currentUserId}
+          userId={userId}
+          isConnected={isConnected}
           onChangeNickname={handleChangeNickname}
           initialMessages={initialMessages}
           onInviteClick={() => setShowInviteModal(true)}

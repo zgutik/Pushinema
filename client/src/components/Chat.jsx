@@ -3,7 +3,7 @@ import socket from '../services/socket';
 import EmojiPicker from 'emoji-picker-react';
 import { UserPlus } from 'lucide-react';
 
-function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initialMessages = [], onInviteClick }) {
+function Chat({ roomId, nickname, users, isHost, userId, isConnected = true, onChangeNickname, initialMessages = [], onInviteClick }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [editingNickname, setEditingNickname] = useState(false);
@@ -14,9 +14,12 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
   const emojiButtonRef = useRef(null);
 
   useEffect(() => {
-    if (initialMessages && initialMessages.length > 0) {
-      setMessages(initialMessages);
-    }
+    if (!initialMessages || initialMessages.length === 0) return;
+    setMessages((prev) => {
+      const seen = new Set(initialMessages.map((m) => m.id));
+      const extras = prev.filter((m) => !seen.has(m.id));
+      return [...initialMessages, ...extras];
+    });
   }, [initialMessages]);
 
   // Close emoji picker when clicking outside
@@ -37,10 +40,10 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
     setNewNickname(nickname);
   }, [nickname]);
 
-  // Listen for chat messages
+  // Listen for chat messages (deduplicated by id)
   useEffect(() => {
     const onMessage = (msg) => {
-      setMessages((prev) => [...prev, msg]);
+      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
     };
 
     socket.on('chat-message', onMessage);
@@ -90,9 +93,17 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
       {/* Header */}
       <div className="p-3 sm:p-4 border-b border-[#2a2e42] shrink-0 bg-[#1a1b26]">
         <div className="flex items-center justify-between mb-2 sm:mb-3">
-          <h3 className="font-bold text-lg sm:text-xl text-[#c8d6e5]">Чат</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="font-bold text-lg sm:text-xl text-[#c8d6e5]">Чат</h3>
+            <span
+              className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}`}
+              title={isConnected ? 'Подключено к серверу' : 'Переподключение...'}
+            />
+          </div>
           <div className="flex items-center gap-2 sm:gap-3">
-            <span className="text-xs text-[#8b9dc3]/60 tabular-nums bg-[#1a1b26] px-2 py-1 rounded-full border border-[#2a2e42]">{users.length} онлайн</span>
+            <span className="text-xs text-[#8b9dc3]/60 tabular-nums bg-[#1a1b26] px-2 py-1 rounded-full border border-[#2a2e42]">
+              {isConnected ? `${users.length} онлайн` : 'Переподкл...'}
+            </span>
             <button
               onClick={onInviteClick}
               className="w-8 h-8 flex items-center justify-center rounded-full bg-[#7aa2c7] hover:bg-[#8bb3d8] text-white transition-all shadow-lg shadow-[#7aa2c7]/15 hover:scale-110 active:scale-95 cursor-pointer"
@@ -243,8 +254,15 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
             />
           </div>
         )}
-        <div className="flex items-center gap-2 bg-[#1a1b26] p-1.5 rounded-2xl border border-[#2a2e42] focus-within:border-[#7aa2c7]/40 transition-colors">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            sendMessage();
+          }}
+          className="flex items-center gap-2 bg-[#1a1b26] p-1.5 rounded-2xl border border-[#2a2e42] focus-within:border-[#7aa2c7]/40 transition-colors"
+        >
           <button
+            type="button"
             ref={emojiButtonRef}
             onClick={() => setShowEmojiPicker(!showEmojiPicker)}
             className="w-8 h-8 rounded-xl overflow-hidden flex items-center justify-center transition-transform hover:scale-110 active:scale-95 cursor-pointer ml-1 shadow-sm"
@@ -258,6 +276,7 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
+            enterKeyHint="send"
             maxLength={500}
             className="chat-input flex-1 bg-transparent text-base sm:text-sm px-1 py-2 focus:outline-none min-w-0 font-bold"
             style={{ color: '#ffffff', WebkitTextFillColor: '#ffffff' }}
@@ -266,13 +285,13 @@ function Chat({ roomId, nickname, users, isHost, userId, onChangeNickname, initi
             .chat-input::placeholder { color: rgba(139, 157, 195, 0.12) !important; -webkit-text-fill-color: rgba(139, 157, 195, 0.12) !important; }
           `}</style>
           <button
-            onClick={sendMessage}
+            type="submit"
             disabled={!input.trim()}
             className="w-10 h-10 flex items-center justify-center rounded-xl overflow-hidden hover:bg-sky-500/10 disabled:hover:bg-transparent disabled:opacity-30 transition-all cursor-pointer disabled:cursor-not-allowed shrink-0"
           >
             <img src="/send.jpg" alt="Send" className="w-12 h-12 max-w-none object-cover shadow-sm hover:scale-110 active:scale-95 transition-transform" />
           </button>
-        </div>
+        </form>
       </div>
     </div>
   );

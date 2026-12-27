@@ -15,6 +15,8 @@ import {
   MonitorUp,
   Square,
   Volume2,
+  VolumeX,
+  Play,
   Radio,
 } from 'lucide-react';
 import { extractYouTubeInfo, parseVideoInput, buildPlaybackSrc } from '../utils/videoUrl';
@@ -58,6 +60,9 @@ function VideoPlayer({
   const viewerPeerRef = useRef(null);
 
   const remoteActionUntilRef = useRef(0);
+  const desiredPlayingRef = useRef(null);
+  const ytPauseLockUntilRef = useRef(0);
+  const ytPauseTimersRef = useRef([]);
   const waitingTimerRef = useRef(null);
   const localBufferingEmittedRef = useRef(false);
   const rateResetTimerRef = useRef(null);
@@ -74,6 +79,7 @@ function VideoPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [chatInputText, setChatInputText] = useState('');
   const [isChatInputVisible, setIsChatInputVisible] = useState(false);
+  const [needsPlayUnlock, setNeedsPlayUnlock] = useState(false);
 
   // P2P UI state
   const [localP2PMode, setLocalP2PMode] = useState(null); // null | 'file' | 'screen'
@@ -82,6 +88,8 @@ function VideoPlayer({
   const [p2pPeerCount, setP2PPeerCount] = useState(0);
   const [p2pViewerStatus, setP2PViewerStatus] = useState('idle'); // idle | connecting | connected | disconnected | failed
   const [needsUnmute, setNeedsUnmute] = useState(false);
+  const [remoteMuted, setRemoteMuted] = useState(false);
+  const [remoteVolume, setRemoteVolume] = useState(1);
 
   const hlsRef = useRef(null);
   const wrapperRef = useRef(null);
@@ -209,60 +217,92 @@ function VideoPlayer({
     [isP2P, isYouTube, markRemoteAction]
   );
 
+  const clearYtPauseTimers = useCallback(() => {
+    ytPauseTimersRef.current.forEach((t) => clearTimeout(t));
+    ytPauseTimersRef.current = [];
+  }, []);
+
   const applyRemotePlay = useCallback(
     (time) => {
       if (isP2P) return;
+      desiredPlayingRef.current = true;
+      ytPauseLockUntilRef.current = 0;
+      clearYtPauseTimers();
+
       if (isYouTube) {
         if (!ytReadyRef.current || !ytPlayerRef.current) return;
-        markRemoteAction(800);
+        markRemoteAction(1100);
         if (typeof time === 'number' && Number.isFinite(time)) {
           const curr = ytPlayerRef.current.getCurrentTime?.() || 0;
-          if (Math.abs(curr - time) > 0.6) {
+          if (Math.abs(curr - time) > 0.8) {
             ytPlayerRef.current.seekTo(time, true);
             ytLastTimeRef.current = time;
           }
         }
         ytPlayerRef.current.playVideo?.();
+        setNeedsPlayUnlock(false);
         return;
       }
       if (!videoRef.current) return;
-      markRemoteAction(550);
+      markRemoteAction(650);
       if (typeof time === 'number' && Number.isFinite(time)) {
         if (Math.abs(videoRef.current.currentTime - time) > 0.5) {
           videoRef.current.currentTime = time;
         }
       }
-      videoRef.current.play().catch(() => {});
+      videoRef.current
+        .play()
+        .then(() => setNeedsPlayUnlock(false))
+        .catch(() => setNeedsPlayUnlock(true));
     },
-    [isP2P, isYouTube, markRemoteAction]
+    [isP2P, isYouTube, markRemoteAction, clearYtPauseTimers]
   );
 
   const applyRemotePause = useCallback(
     (time) => {
       if (isP2P) return;
+      desiredPlayingRef.current = false;
+      setNeedsPlayUnlock(false);
+
       if (isYouTube) {
         if (!ytReadyRef.current || !ytPlayerRef.current) return;
-        markRemoteAction(800);
+        clearYtPauseTimers();
+        markRemoteAction(1400);
+        ytPauseLockUntilRef.current = Date.now() + 2000;
+
+        // Pause FIRST, then seek only if needed, then re-pause because YT seekTo can auto-resume!
+        ytPlayerRef.current.pauseVideo?.();
         if (typeof time === 'number' && Number.isFinite(time)) {
           const curr = ytPlayerRef.current.getCurrentTime?.() || 0;
-          if (Math.abs(curr - time) > 0.6) {
+          if (Math.abs(curr - time) > 1.2) {
             ytPlayerRef.current.seekTo(time, true);
             ytLastTimeRef.current = time;
+            ytPauseTimersRef.current.push(
+              setTimeout(() => {
+                if (desiredPlayingRef.current === false) {
+                  ytPlayerRef.current?.pauseVideo?.();
+                }
+              }, 220),
+              setTimeout(() => {
+                if (desiredPlayingRef.current === false) {
+                  ytPlayerRef.current?.pauseVideo?.();
+                }
+              }, 550)
+            );
           }
         }
-        ytPlayerRef.current.pauseVideo?.();
         return;
       }
       if (!videoRef.current) return;
-      markRemoteAction(550);
+      markRemoteAction(650);
+      videoRef.current.pause();
       if (typeof time === 'number' && Number.isFinite(time)) {
         if (Math.abs(videoRef.current.currentTime - time) > 0.5) {
           videoRef.current.currentTime = time;
         }
       }
-      videoRef.current.pause();
     },
-    [isP2P, isYouTube, markRemoteAction]
+    [isP2P, isYouTube, markRemoteAction, clearYtPauseTimers]
   );
 
   // Sync proxy toggle with current room setting
@@ -274,8 +314,12 @@ function VideoPlayer({
   useEffect(() => {
     setVideoError(null);
     setBufferingMessage(null);
+    setNeedsPlayUnlock(false);
+    desiredPlayingRef.current = null;
+    ytPauseLockUntilRef.current = 0;
+    clearYtPauseTimers();
     initialStateAppliedKeyRef.current = null;
-  }, [videoUrl, videoType, useProxy, p2pInfo?.active]);
+  }, [videoUrl, videoType, useProxy, p2pInfo?.active, clearYtPauseTimers]);
 
   // Cleanup everything on unmount
   useEffect(() => {
@@ -283,10 +327,11 @@ function VideoPlayer({
       if (waitingTimerRef.current) clearTimeout(waitingTimerRef.current);
       if (ytBufferingTimerRef.current) clearTimeout(ytBufferingTimerRef.current);
       if (rateResetTimerRef.current) clearTimeout(rateResetTimerRef.current);
+      clearYtPauseTimers();
       cleanupHostP2P(false);
       cleanupViewerP2P();
     };
-  }, [cleanupHostP2P, cleanupViewerP2P]);
+  }, [cleanupHostP2P, cleanupViewerP2P, clearYtPauseTimers]);
 
   // --- Attach host screen stream to preview element when mounted ---
   useEffect(() => {
@@ -352,8 +397,16 @@ function VideoPlayer({
 
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 30, max: 60 } },
-        audio: true,
+        video: {
+          width: { ideal: 1280, max: 1920 },
+          height: { ideal: 720, max: 1080 },
+          frameRate: { ideal: 30, max: 30 },
+        },
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
       });
 
       cleanupHostP2P(false);
@@ -364,6 +417,11 @@ function VideoPlayer({
       const title = videoTrack?.label || 'Трансляция экрана';
 
       if (videoTrack) {
+        try {
+          videoTrack.contentHint = 'motion';
+        } catch {
+          // ignore
+        }
         videoTrack.onended = () => {
           cleanupHostP2P(true);
         };
@@ -407,6 +465,7 @@ function VideoPlayer({
         const peer = await createHostPeer({
           viewerSocketId,
           stream: localStreamRef.current,
+          mode: localP2PMode || 'screen',
           roomId,
           socket,
           onStateChange: (sid, state) => {
@@ -447,6 +506,9 @@ function VideoPlayer({
             if (!videoEl) return;
             videoEl.srcObject = stream;
             videoEl.muted = false;
+            videoEl.volume = 1;
+            setRemoteMuted(false);
+            setRemoteVolume(1);
             videoEl
               .play()
               .then(() => {
@@ -455,6 +517,7 @@ function VideoPlayer({
               .catch(() => {
                 // Autoplay policy blocked unmuted stream — play muted & show unmute button
                 videoEl.muted = true;
+                setRemoteMuted(true);
                 setNeedsUnmute(true);
                 videoEl.play().catch(() => {});
               });
@@ -523,7 +586,7 @@ function VideoPlayer({
       socket.off('p2p-stopped', onP2PStopped);
       socket.off('user-left', onUserLeft);
     };
-  }, [roomId, cleanupHostP2P, cleanupViewerP2P, updateHostPeerCount]);
+  }, [roomId, localP2PMode, cleanupHostP2P, cleanupViewerP2P, updateHostPeerCount]);
 
   // Attach remote stream if video element mounted after ontrack
   useEffect(() => {
@@ -541,9 +604,32 @@ function VideoPlayer({
   const handleUnmuteRemote = () => {
     if (!remoteVideoRef.current) return;
     remoteVideoRef.current.muted = false;
-    remoteVideoRef.current.volume = 1;
+    remoteVideoRef.current.volume = remoteVolume || 1;
+    setRemoteMuted(false);
     remoteVideoRef.current.play().catch(() => {});
     setNeedsUnmute(false);
+  };
+
+  const handleToggleRemoteMute = () => {
+    if (!remoteVideoRef.current) return;
+    const nextMuted = !remoteMuted;
+    remoteVideoRef.current.muted = nextMuted;
+    setRemoteMuted(nextMuted);
+    if (!nextMuted) {
+      setNeedsUnmute(false);
+      remoteVideoRef.current.play().catch(() => {});
+    }
+  };
+
+  const handleRemoteVolumeChange = (e) => {
+    const val = parseFloat(e.target.value);
+    setRemoteVolume(val);
+    if (!remoteVideoRef.current) return;
+    remoteVideoRef.current.volume = val;
+    const muted = val === 0;
+    remoteVideoRef.current.muted = muted;
+    setRemoteMuted(muted);
+    if (!muted) setNeedsUnmute(false);
   };
 
   // --- HTML5 / HLS video initialization ---
@@ -679,12 +765,24 @@ function VideoPlayer({
               const state = event.data;
               const curr = event.target.getCurrentTime?.() || 0;
 
+              // Prevent YouTube seekTo from auto-resuming right after a remote pause
+              if (
+                state === YT.PlayerState.PLAYING &&
+                desiredPlayingRef.current === false &&
+                Date.now() < ytPauseLockUntilRef.current
+              ) {
+                event.target.pauseVideo?.();
+                return;
+              }
+
               if (isRemoteGuardActive()) {
                 ytLastTimeRef.current = curr;
                 return;
               }
 
               if (state === YT.PlayerState.PLAYING) {
+                desiredPlayingRef.current = true;
+                ytPauseLockUntilRef.current = 0;
                 if (ytBufferingTimerRef.current) {
                   clearTimeout(ytBufferingTimerRef.current);
                   ytBufferingTimerRef.current = null;
@@ -696,6 +794,7 @@ function VideoPlayer({
                 ytLastTimeRef.current = curr;
                 socket.emit('player-play', { roomId, currentTime: curr });
               } else if (state === YT.PlayerState.PAUSED) {
+                desiredPlayingRef.current = false;
                 if (ytBufferingTimerRef.current) {
                   clearTimeout(ytBufferingTimerRef.current);
                   ytBufferingTimerRef.current = null;
@@ -793,17 +892,16 @@ function VideoPlayer({
     }
   }, [isP2P, isYouTube, videoUrl, initialPlayerState, applyRemotePlay, applyRemoteSeek]);
 
-  // --- Periodic Heartbeat to eliminate long-term drift ---
+  // --- Periodic Heartbeat (playing & paused) to eliminate drift & play/pause mismatch ---
   useEffect(() => {
     if (!videoUrl || isP2P) return;
 
     const timer = setInterval(() => {
       if (isRemoteGuardActive()) return;
       const playing = getPlayerPlaying();
-      if (!playing) return;
       const currentTime = getPlayerTime();
       socket.emit('player-heartbeat', { roomId, currentTime, playing });
-    }, 5000);
+    }, 3000);
 
     return () => clearInterval(timer);
   }, [videoUrl, isP2P, roomId, getPlayerPlaying, getPlayerTime, isRemoteGuardActive]);
@@ -811,7 +909,9 @@ function VideoPlayer({
   // --- Local HTML5 video interaction handlers ---
 
   const handlePlay = useCallback(() => {
+    setNeedsPlayUnlock(false);
     if (isRemoteGuardActive() || !videoRef.current) return;
+    desiredPlayingRef.current = true;
     if (waitingTimerRef.current) {
       clearTimeout(waitingTimerRef.current);
       waitingTimerRef.current = null;
@@ -821,6 +921,7 @@ function VideoPlayer({
 
   const handlePause = useCallback(() => {
     if (isRemoteGuardActive() || !videoRef.current) return;
+    desiredPlayingRef.current = false;
     if (waitingTimerRef.current) {
       clearTimeout(waitingTimerRef.current);
       waitingTimerRef.current = null;
@@ -1061,8 +1162,17 @@ function VideoPlayer({
       const diff = currentTime - localTime;
       const absDiff = Math.abs(diff);
 
-      if (playing && !localPlaying && absDiff > 1.5) {
+      // Reconcile play/pause mismatch automatically in both directions
+      if (playing && !localPlaying) {
         applyRemotePlay(currentTime);
+        return;
+      }
+      if (!playing && localPlaying) {
+        applyRemotePause(currentTime);
+        return;
+      }
+      if (!playing) {
+        if (absDiff > 1.5) applyRemoteSeek(currentTime, 1.0);
         return;
       }
 
@@ -1409,7 +1519,6 @@ function VideoPlayer({
                   ref={remoteVideoRef}
                   autoPlay
                   playsInline
-                  controls
                   className="w-full h-full object-contain"
                 />
                 {p2pViewerStatus !== 'connected' && (
@@ -1436,25 +1545,63 @@ function VideoPlayer({
                     <Volume2 size={18} /> Включить звук
                   </button>
                 )}
+                {p2pViewerStatus === 'connected' && (
+                  <div className="absolute bottom-2.5 left-2.5 z-20 flex items-center gap-2 bg-[#16161e]/80 backdrop-blur-md px-3 py-1.5 rounded-xl border border-[#3b4261]/60 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-300">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      LIVE
+                    </span>
+                    <button
+                      onClick={handleToggleRemoteMute}
+                      className="text-[#c8d6e5] hover:text-white cursor-pointer p-1"
+                      title={remoteMuted ? 'Включить звук' : 'Выключить звук'}
+                    >
+                      {remoteMuted || remoteVolume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                    </button>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      value={remoteMuted ? 0 : remoteVolume}
+                      onChange={handleRemoteVolumeChange}
+                      className="w-16 sm:w-20 accent-[#7aa2c7] cursor-pointer"
+                    />
+                  </div>
+                )}
               </>
             ) : isYouTube ? (
               <div ref={ytHostRef} className="w-full h-full" />
             ) : (
-              <video
-                ref={videoRef}
-                controls
-                playsInline
-                referrerPolicy="no-referrer"
-                onPlay={handlePlay}
-                onPause={handlePause}
-                onSeeked={handleSeeked}
-                onWaiting={handleWaiting}
-                onCanPlay={handleCanPlay}
-                onError={handleVideoError}
-                className={`w-full h-full object-contain ${
-                  bufferingMessage ? 'opacity-50' : 'opacity-100'
-                } transition-opacity`}
-              />
+              <>
+                <video
+                  ref={videoRef}
+                  controls
+                  playsInline
+                  referrerPolicy="no-referrer"
+                  onPlay={handlePlay}
+                  onPause={handlePause}
+                  onSeeked={handleSeeked}
+                  onWaiting={handleWaiting}
+                  onCanPlay={handleCanPlay}
+                  onError={handleVideoError}
+                  className={`w-full h-full object-contain ${
+                    bufferingMessage ? 'opacity-50' : 'opacity-100'
+                  } transition-opacity`}
+                />
+                {needsPlayUnlock && (
+                  <button
+                    onClick={() => {
+                      setNeedsPlayUnlock(false);
+                      videoRef.current?.play().catch(() => {});
+                      requestSync();
+                    }}
+                    className="absolute inset-0 m-auto w-fit h-fit z-20 bg-gradient-to-r from-[#7aa2c7] to-[#8b9dc3] hover:from-[#8bb3d8] hover:to-[#9caed4] text-white text-sm sm:text-base font-bold px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-2 cursor-pointer active:scale-95"
+                  >
+                    <Play size={18} /> Запустить синхронно
+                  </button>
+                )}
+              </>
             )}
 
             <DanmakuOverlay isFullscreen={isFullscreen} />
